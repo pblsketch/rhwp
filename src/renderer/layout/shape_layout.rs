@@ -6011,17 +6011,21 @@ impl LayoutEngine {
         frames
     }
 
+    /// 다단 레이아웃에서 body_area 전체에 걸치는 TopAndBottom 개체의 예약 높이 계산.
+    /// 셋째 원소는 `VertRelTo::Para` 개체를 소유한 `column_contents` 인덱스다.
+    /// 소유 단은 본문 흐름 안에서 그 개체를 직접 배치하므로, 단 시작 `y_offset` 을 미리
+    /// 밀어 두면 문단 기준 개체가 자기 높이만큼 아래로 밀려 뒤 본문과 겹친다.
     pub(crate) fn calculate_body_wide_shape_reserved(
         &self,
         paragraphs: &[Paragraph],
         column_contents: &[super::super::pagination::ColumnContent],
         body_area: &LayoutRect,
-    ) -> Vec<(usize, f64)> {
+    ) -> Vec<(usize, f64, Option<usize>)> {
         use crate::model::shape::TextWrap;
 
-        let mut result: Vec<(usize, f64)> = Vec::new();
+        let mut result: Vec<(usize, f64, Option<usize>)> = Vec::new();
 
-        for col_content in column_contents {
+        for (col_content_idx, col_content) in column_contents.iter().enumerate() {
             for item in &col_content.items {
                 let (para_index, control_index) = match item {
                     super::super::pagination::PageItem::Shape {
@@ -6051,7 +6055,7 @@ impl LayoutEngine {
                 if let Some(bottom) = crate::renderer::float_placement::stored_square_top_band(
                     para, ctrl, body_area, self.dpi,
                 ) {
-                    result.push((*para_index, bottom));
+                    result.push((*para_index, bottom, None));
                     continue;
                 }
                 if !matches!(common.text_wrap, TextWrap::TopAndBottom) || common.treat_as_char {
@@ -6063,24 +6067,20 @@ impl LayoutEngine {
                     continue;
                 }
                 let (bottom_y, shape_y) = if let Control::Table(table) = ctrl {
-                    if matches!(common.vert_rel_to, VertRelTo::Page | VertRelTo::Paper) {
-                        let (ref_y, ref_h) = if common.vert_rel_to == VertRelTo::Page {
-                            (body_area.y, body_area.height)
-                        } else {
-                            (0.0, self.current_page_height.get())
-                        };
-                        let (top, bottom) =
-                            crate::renderer::float_placement::absolute_table_vertical_geometry(
-                                table,
-                                ref_y,
-                                ref_h,
-                                hwpunit_to_px(common.height as i32, self.dpi),
-                                self.dpi,
-                            );
-                        (bottom, top)
+                    let (ref_y, ref_h) = if common.vert_rel_to == VertRelTo::Paper {
+                        (0.0, self.current_page_height.get())
                     } else {
-                        self.calc_shape_bottom_y(ctrl, common, body_area, body_area)
-                    }
+                        (body_area.y, body_area.height)
+                    };
+                    let (top, bottom) =
+                        crate::renderer::float_placement::absolute_table_vertical_geometry(
+                            table,
+                            ref_y,
+                            ref_h,
+                            hwpunit_to_px(common.height as i32, self.dpi),
+                            self.dpi,
+                        );
+                    (bottom, top)
                 } else {
                     self.calc_shape_bottom_y(ctrl, common, body_area, body_area)
                 };
@@ -6093,12 +6093,17 @@ impl LayoutEngine {
                 if shape_y > threshold_y {
                     continue;
                 }
-                if let Some(existing) = result.iter_mut().find(|(pi, _)| *pi == *para_index) {
+                let para_rel_owner =
+                    (common.vert_rel_to == VertRelTo::Para).then_some(col_content_idx);
+                if let Some(existing) = result
+                    .iter_mut()
+                    .find(|(pi, _, owner)| *pi == *para_index && *owner == para_rel_owner)
+                {
                     if bottom_y > existing.1 {
                         existing.1 = bottom_y;
                     }
                 } else {
-                    result.push((*para_index, bottom_y));
+                    result.push((*para_index, bottom_y, para_rel_owner));
                 }
             }
         }

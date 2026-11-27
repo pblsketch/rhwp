@@ -7103,7 +7103,7 @@ impl LayoutEngine {
             .column_contents
             .iter()
             .any(|column| column.column_index > 0);
-        let body_wide_reserved: Vec<(usize, f64)> =
+        let body_wide_reserved: Vec<(usize, f64, Option<usize>)> =
             if page_content.column_contents.len() > 1 && has_side_by_side_columns {
                 self.calculate_body_wide_shape_reserved(
                     paragraphs,
@@ -7295,6 +7295,12 @@ impl LayoutEngine {
                 *col_area_base
             };
 
+            let col_body_wide_reserved: Vec<(usize, f64)> = body_wide_reserved
+                .iter()
+                .filter(|&&(_, _, para_rel_owner)| para_rel_owner != Some(col_content_idx))
+                .map(|&(pi, bottom_y, _)| (pi, bottom_y))
+                .collect();
+
             let (col_node, y_offset, body_content_bottom) = self.build_single_column(
                 tree,
                 paper_images,
@@ -7310,7 +7316,7 @@ impl LayoutEngine {
                 &col_area,
                 outline_numbering_id,
                 wrap_around_paras,
-                &body_wide_reserved,
+                &col_body_wide_reserved,
             );
 
             // [Task #874 Case 5] solo-single zone (1단 ColumnDef + 1 paragraph) leaving 시
